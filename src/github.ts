@@ -112,24 +112,20 @@ export class GitHubClient {
     owner: string,
     repo: string
   ): Promise<Array<{ id: number; name: string; enforcement: string; branches: string[] }>> {
-    try {
-      const response = await this.octokit.request(
-        'GET /repos/{owner}/{repo}/rulesets',
-        { owner, repo }
-      );
+    const response = await this.octokit.request(
+      'GET /repos/{owner}/{repo}/rulesets',
+      { owner, repo }
+    );
 
-      // Cast response.data to our loose internal type
-      const rulesets = response.data as OctokitRulesetResponse[];
+    // Cast response.data to our loose internal type
+    const rulesets = response.data as OctokitRulesetResponse[];
 
-      return rulesets.map(rs => ({
-        id: rs.id,
-        name: rs.name,
-        enforcement: rs.enforcement,
-        branches: rs.conditions?.ref_name?.include || []
-      }));
-    } catch {
-      return [];
-    }
+    return rulesets.map(rs => ({
+      id: rs.id,
+      name: rs.name,
+      enforcement: rs.enforcement,
+      branches: rs.conditions?.ref_name?.include || []
+    }));
   }
 
   /**

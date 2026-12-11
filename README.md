@@ -120,7 +120,7 @@ This opens a web UI where you can interactively test all 5 tools.
 | `apply_ruleset` | Apply branch protection (dry-run by default) |
 | `check_protection` | Verify a branch is protected |
 | `list_rulesets` | Show all rulesets in a repo |
-| `delete_ruleset` | Remove a ruleset (requires confirmation) |
+| `delete_ruleset` | Remove a ruleset (requires `confirm: true`) |
 | `list_templates` | Show available templates |
 
 ## Examples

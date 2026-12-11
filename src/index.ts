@@ -105,13 +105,14 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
       },
       {
         name: 'delete_ruleset',
-        description: 'Delete a ruleset from a repository by its ID',
+        description: 'Delete a ruleset from a repository by its ID. Requires confirm=true.',
         inputSchema: {
           type: 'object',
           properties: {
             owner: { type: 'string', description: 'Repository owner' },
             repo: { type: 'string', description: 'Repository name' },
-            ruleset_id: { type: 'number', description: 'Ruleset ID to delete' }
+            ruleset_id: { type: 'number', description: 'Ruleset ID to delete' },
+            confirm: { type: 'boolean', description: 'Explicitly confirm deletion', default: false }
           },
           required: ['owner', 'repo', 'ruleset_id']
         }
@@ -216,11 +217,19 @@ server.setRequestHandler(CallToolRequestSchema, async (request): Promise<CallToo
       }
 
       case 'delete_ruleset': {
-        const { owner, repo, ruleset_id } = args as {
+        const { owner, repo, ruleset_id, confirm } = args as {
           owner: string;
           repo: string;
           ruleset_id: number;
+          confirm?: boolean;
         };
+
+        if (confirm !== true) {
+          return {
+            content: [{ type: 'text', text: `Pass confirm: true to delete ruleset ${ruleset_id} from ${owner}/${repo}.` }],
+            isError: true
+          };
+        }
 
         const client = getGitHubClient();
         const result = await client.deleteRuleset(owner, repo, ruleset_id);
