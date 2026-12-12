@@ -10,9 +10,9 @@ export interface Rule {
 export interface Ruleset {
   name: string;
   target_branches: string[];
-  enforcement: 'active' | 'disabled';
+  enforcement: 'active' | 'disabled' | 'evaluate';
   rules: Rule[];
-  bypass_actors?: Array<{ actor_type: string; bypass_mode: string }>;
+  bypass_actors?: Array<{ actor_id?: number; actor_type: string; bypass_mode: string }>;
 }
 
 export interface Template {

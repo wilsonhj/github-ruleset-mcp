@@ -120,7 +120,7 @@ This opens a web UI where you can interactively test all 5 tools.
 | `apply_ruleset` | Apply branch protection (dry-run by default) |
 | `check_protection` | Verify a branch is protected |
 | `list_rulesets` | Show all rulesets in a repo |
-| `delete_ruleset` | Remove a ruleset (requires `confirm: true`) |
+| `delete_ruleset` | Remove a ruleset (requires `confirm: "<owner>/<repo>#<ruleset_id>"` and an allowlisted repo) |
 | `list_templates` | Show available templates |
 
 ## Examples
@@ -139,6 +139,20 @@ Verify myorg/api has branch protection before I deploy
 ```
 Protect myorg/api main branch requiring 3 approvals and signed commits
 ```
+
+## Security Controls
+
+Tool arguments are chosen by the model, so the server enforces its own policy and does not rely on the model behaving. Configure it with environment variables in the MCP server's `env` block:
+
+| Variable | Effect |
+|----------|--------|
+| `GITHUB_RULESET_ALLOWED_REPOS` | Comma-separated `owner/repo` or `owner/*` entries (case-insensitive). **Required for any write**: `apply_ruleset` with `dry_run: false` and `delete_ruleset` are refused for repos not listed, and refused entirely when unset (fail closed). Listing, checking and dry runs are not restricted. |
+| `GITHUB_RULESET_ALLOW_DISABLE` | Set to `1` to let `custom_ruleset` use `enforcement: "disabled"`. By default only `active` and `evaluate` are accepted. |
+| `GITHUB_RULESET_ALLOW_BYPASS` | Set to `1` to let `custom_ruleset` include `bypass_actors`. By default they are rejected. |
+
+Example: `"GITHUB_RULESET_ALLOWED_REPOS": "myorg/api,myorg/web,sandbox/*"`
+
+Other checks: `owner`/`repo` must match `^[A-Za-z0-9._-]+$` (and not be `.` or `..`), `ruleset_id` must be a positive integer, unknown fields are rejected, `custom_ruleset` needs at least one rule and may only use the rule types used by the built-in templates, and `delete_ruleset` requires `confirm` to equal `<owner>/<repo>#<ruleset_id>` exactly. Error text returned to the model is truncated and token-like strings (`ghp_`, `gho_`, `github_pat_`, ...) are redacted.
 
 ## Token Scopes
 
@@ -192,7 +206,7 @@ Check that:
 
 ### Tools Execute But Nothing Happens
 
-If using `apply_ruleset`, remember it defaults to **dry-run mode**. Set `dry_run: false` to actually apply changes.
+If using `apply_ruleset`, remember it defaults to **dry-run mode**. Set `dry_run: false` to actually apply changes (the repo must also be in `GITHUB_RULESET_ALLOWED_REPOS`, see [Security Controls](#security-controls)).
 
 ## Advanced
 
