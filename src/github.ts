@@ -62,6 +62,7 @@ export class GitHubClient {
           ...(r.parameters && { parameters: r.parameters })
         })),
         bypass_actors: ruleset.bypass_actors?.map(a => ({
+          ...(a.actor_id !== undefined && { actor_id: a.actor_id }),
           actor_type: a.actor_type,
           bypass_mode: a.bypass_mode
         })) || []

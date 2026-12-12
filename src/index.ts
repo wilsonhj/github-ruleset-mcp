@@ -21,6 +21,16 @@ import {
 import { GitHubClient } from './github.js';
 import { getTemplate, listTemplates, TEMPLATES } from './templates.js';
 import type { Ruleset } from './templates.js';
+import {
+  ALLOWED_RULE_TYPES,
+  assertWriteAllowed,
+  parseApplyArgs,
+  parseCheckArgs,
+  parseDeleteArgs,
+  parseNoArgs,
+  parseRepoArgs,
+  sanitizeError
+} from './validation.js';
 
 // Initialize server
 const server = new Server(
@@ -48,7 +58,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
     tools: [
       {
         name: 'apply_ruleset',
-        description: 'Apply a branch protection ruleset to a GitHub repository. Use dry_run=true (default) to preview changes.',
+        description: 'Apply a branch protection ruleset to a GitHub repository. Use dry_run=true (default) to preview changes. Applying (dry_run=false) only works for repos in the server\'s GITHUB_RULESET_ALLOWED_REPOS allowlist.',
         inputSchema: {
           type: 'object',
           properties: {
@@ -70,8 +80,20 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
               properties: {
                 name: { type: 'string' },
                 target_branches: { type: 'array', items: { type: 'string' } },
-                enforcement: { type: 'string', enum: ['active', 'disabled'] },
-                rules: { type: 'array' }
+                enforcement: { type: 'string', enum: ['active', 'evaluate', 'disabled'], description: '"disabled" requires GITHUB_RULESET_ALLOW_DISABLE=1 on the server' },
+                rules: { type: 'array', minItems: 1, items: { type: 'object', properties: { type: { type: 'string', enum: [...ALLOWED_RULE_TYPES] }, parameters: { type: 'object' } }, required: ['type'] } },
+                bypass_actors: {
+                  type: 'array',
+                  description: 'Requires GITHUB_RULESET_ALLOW_BYPASS=1 on the server',
+                  items: {
+                    type: 'object',
+                    properties: {
+                      actor_id: { type: 'number' },
+                      actor_type: { type: 'string', enum: ['RepositoryRole', 'Team', 'Integration', 'OrganizationAdmin', 'DeployKey'] },
+                      bypass_mode: { type: 'string', enum: ['always', 'pull_request'] }
+                    }
+                  }
+                }
               }
             }
           },
@@ -105,14 +127,14 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
       },
       {
         name: 'delete_ruleset',
-        description: 'Delete a ruleset from a repository by its ID. Requires confirm=true.',
+        description: 'Delete a ruleset from a repository by its ID. Requires confirm set to the exact string "<owner>/<repo>#<ruleset_id>" and the repo must be in the server\'s GITHUB_RULESET_ALLOWED_REPOS allowlist.',
         inputSchema: {
           type: 'object',
           properties: {
             owner: { type: 'string', description: 'Repository owner' },
             repo: { type: 'string', description: 'Repository name' },
-            ruleset_id: { type: 'number', description: 'Ruleset ID to delete' },
-            confirm: { type: 'boolean', description: 'Explicitly confirm deletion', default: false }
+            ruleset_id: { type: 'integer', minimum: 1, description: 'Ruleset ID to delete' },
+            confirm: { type: 'string', description: 'Typed confirmation: exactly "<owner>/<repo>#<ruleset_id>"' }
           },
           required: ['owner', 'repo', 'ruleset_id']
         }
@@ -136,13 +158,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request): Promise<CallToo
   try {
     switch (name) {
       case 'apply_ruleset': {
-        const { owner, repo, template, dry_run = true, custom_ruleset } = args as {
-          owner: string;
-          repo: string;
-          template?: string;
-          dry_run?: boolean;
-          custom_ruleset?: Ruleset;
-        };
+        const { owner, repo, template, dry_run, custom_ruleset } = parseApplyArgs(args);
 
         let ruleset: Ruleset;
 
@@ -164,6 +180,10 @@ server.setRequestHandler(CallToolRequestSchema, async (request): Promise<CallToo
           };
         }
 
+        if (!dry_run) {
+          assertWriteAllowed(owner, repo);
+        }
+
         const client = getGitHubClient();
         const result = await client.applyRuleset(owner, repo, ruleset, dry_run);
 
@@ -173,22 +193,18 @@ server.setRequestHandler(CallToolRequestSchema, async (request): Promise<CallToo
             : `✅ Ruleset "${ruleset.name}" applied to ${owner}/${repo} (ID: ${result.id})`;
           return { content: [{ type: 'text', text: message }] };
         } else {
-          return { content: [{ type: 'text', text: `❌ Failed: ${result.error}` }], isError: true };
+          return { content: [{ type: 'text', text: `❌ Failed: ${sanitizeError(result.error ?? 'Unknown error')}` }], isError: true };
         }
       }
 
       case 'check_protection': {
-        const { owner, repo, branch = 'main' } = args as {
-          owner: string;
-          repo: string;
-          branch?: string;
-        };
+        const { owner, repo, branch } = parseCheckArgs(args);
 
         const client = getGitHubClient();
         const result = await client.checkProtection(owner, repo, branch);
 
         if (result.error) {
-          return { content: [{ type: 'text', text: `❌ Error: ${result.error}` }], isError: true };
+          return { content: [{ type: 'text', text: `❌ Error: ${sanitizeError(result.error)}` }], isError: true };
         }
 
         const status = result.protected ? '🔒 Protected' : '🔓 Unprotected';
@@ -200,7 +216,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request): Promise<CallToo
       }
 
       case 'list_rulesets': {
-        const { owner, repo } = args as { owner: string; repo: string };
+        const { owner, repo } = parseRepoArgs(args);
 
         const client = getGitHubClient();
         const rulesets = await client.listRulesets(owner, repo);
@@ -217,16 +233,13 @@ server.setRequestHandler(CallToolRequestSchema, async (request): Promise<CallToo
       }
 
       case 'delete_ruleset': {
-        const { owner, repo, ruleset_id, confirm } = args as {
-          owner: string;
-          repo: string;
-          ruleset_id: number;
-          confirm?: boolean;
-        };
+        const { owner, repo, ruleset_id, confirm } = parseDeleteArgs(args);
+        assertWriteAllowed(owner, repo);
 
-        if (confirm !== true) {
+        const expected = `${owner}/${repo}#${ruleset_id}`;
+        if (confirm !== expected) {
           return {
-            content: [{ type: 'text', text: `Pass confirm: true to delete ruleset ${ruleset_id} from ${owner}/${repo}.` }],
+            content: [{ type: 'text', text: `Deletion not confirmed. Pass confirm set to exactly "${expected}" to delete ruleset ${ruleset_id} from ${owner}/${repo}.` }],
             isError: true
           };
         }
@@ -237,11 +250,12 @@ server.setRequestHandler(CallToolRequestSchema, async (request): Promise<CallToo
         if (result.success) {
           return { content: [{ type: 'text', text: `✅ Ruleset ${ruleset_id} deleted from ${owner}/${repo}` }] };
         } else {
-          return { content: [{ type: 'text', text: `❌ Failed: ${result.error}` }], isError: true };
+          return { content: [{ type: 'text', text: `❌ Failed: ${sanitizeError(result.error ?? 'Unknown error')}` }], isError: true };
         }
       }
 
       case 'list_templates': {
+        parseNoArgs(args);
         const templateList = Object.entries(TEMPLATES).map(([key, t]) => {
           const rules = t.ruleset.rules.map(r => r.type).join(', ');
           return `## ${key}\n${t.description}\n\nBranches: ${t.ruleset.target_branches.join(', ')}\nRules: ${rules}`;
@@ -255,7 +269,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request): Promise<CallToo
     }
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Unknown error';
-    return { content: [{ type: 'text', text: `❌ Error: ${message}` }], isError: true };
+    return { content: [{ type: 'text', text: `❌ Error: ${sanitizeError(message)}` }], isError: true };
   }
 });
 

@@ -28,7 +28,7 @@
   "author": "wilsonhj",
   "license": "MIT",
   "dependencies": {
-    "@modelcontextprotocol/sdk": "^1.0.0",
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "@octokit/rest": "^20.0.2"
   },
   "devDependencies": {
